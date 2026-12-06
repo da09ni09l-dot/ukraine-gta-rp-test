@@ -18,8 +18,9 @@ document.querySelectorAll("[data-tab]").forEach(btn => btn.addEventListener("cli
 }));
 $("topBtn").onclick = async () => { const enabled = $("topBtn").dataset.enabled !== "1"; await window.rp.alwaysOnTop(enabled); $("topBtn").dataset.enabled = enabled ? "1" : "0"; $("topBtn").textContent = "Поверх вікон: " + (enabled ? "так" : "ні"); };
 $("saveSettings").onclick = async () => {
-  const settings = { apiKey: $("apiKey").value.trim(), chatModel: $("chatModel").value.trim() || "gpt-4o-mini", transcriptionModel: $("sttModel").value.trim() || "whisper-1" };
-  await window.rp.saveSettings(settings); db.settings = { ...db.settings, hasApiKey: Boolean(settings.apiKey) || Boolean(db.settings.hasApiKey), chatModel: settings.chatModel, transcriptionModel: settings.transcriptionModel }; $("apiKey").value = ""; $("apiKey").placeholder = db.settings.hasApiKey ? "Ключ збережено захищено — введи новий лише для заміни" : "sk-..."; $("settingsStatus").textContent = "Збережено локально; ключ зберігається через захищене сховище Windows.";
+  const settings = { ollamaUrl: $("ollamaUrl").value.trim() || "http://127.0.0.1:11434", ollamaModel: $("ollamaModel").value.trim() || "qwen2.5:3b", whisperUrl: $("whisperUrl").value.trim() || "http://127.0.0.1:8178/inference" };
+  await window.rp.saveSettings(settings); db.settings = { ...db.settings, ...settings };
+  $("settingsStatus").textContent = "Збережено. Локальний режим без OpenAI API та оплати за запити.";
 };
 $("saveDoc").onclick = async () => {
   const entry = { title: $("docTitle").value.trim(), category: $("docCategory").value, faction: $("docFaction").value, source: $("docSource").value.trim(), keywords: $("docKeywords").value.trim(), body: $("docBody").value.trim() };
