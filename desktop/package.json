@@ -22,7 +22,8 @@
       "main.cjs",
       "preload.cjs",
       "src/**/*",
-      "package.json"
+      "package.json",
+      "starter-knowledge.json"
     ],
     "win": {
       "target": [
