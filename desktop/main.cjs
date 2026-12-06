@@ -79,10 +79,10 @@ async function ensureWhisper() {
     let modelStat;
     try { modelStat = await fs.stat(modelPath); } catch {}
     if (!modelStat || modelStat.size < 30 * 1024 * 1024) {
-      whisperStatus("Завантажую українську мовну модель Whisper (приблизно 148 МБ)…");
+      whisperStatus("Завантажую швидку модель Whisper Tiny (приблизно 75 МБ)…");
       await downloadFile(WHISPER_MODEL_URL, modelPath, "Модель голосу");
       modelStat = await fs.stat(modelPath);
-      if (modelStat.size < 100 * 1024 * 1024) throw new Error("Файл моделі Whisper завантажився неповністю. Спробуй ще раз.");
+      if (modelStat.size < 30 * 1024 * 1024) throw new Error("Файл моделі Whisper Tiny завантажився неповністю. Спробуй ще раз.");
     }
     whisperStatus("Запускаю локальний Whisper…");
     whisperProcess = spawn(serverPath, ["--host", "127.0.0.1", "--port", "8178", "-m", modelPath, "-t", String(Math.max(2, Math.min(4, os.cpus().length - 1)))], { cwd: path.dirname(serverPath), windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
@@ -166,13 +166,27 @@ app.whenReady().then(() => {
     const response = await fetch(parsed.href, { headers: { "User-Agent": "Mozilla/5.0 (compatible; UkraineGTA-RP-Assistant/0.1)" }, signal: AbortSignal.timeout(15000) });
     if (!response.ok) throw new Error("Форум повернув HTTP " + response.status + ". Можливо, потрібен вхід або сторінка захищена.");
     const html = await response.text();
-    const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || parsed.pathname).replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").trim();
-    const text = html
-      .replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ")
-      .replace(/<nav[\s\S]*?<\/nav>/gi, " ").replace(/<footer[\s\S]*?<\/footer>/gi, " ")
-      .replace(/<[^>]+>/g, " ").replace(/&nbsp;|&#160;/g, " ").replace(/&amp;/g, "&")
-      .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/\s+/g, " ").trim();
-    if (text.length < 100) throw new Error("Не вдалося витягнути текст. Скопіюй текст теми вручну та додай його в базу.");
+    const decodeEntities = value => String(value)
+      .replace(/&nbsp;|&#160;|&#xA0;/gi, " ").replace(/&amp;/gi, "&")
+      .replace(/&quot;|&#34;/gi, '"').replace(/&apos;|&#39;/gi, "'")
+      .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
+      .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+      .replace(/&#x([\da-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
+    const title = decodeEntities((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || parsed.pathname).replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+    // Prefer actual post/article bodies over menus and page chrome.
+    const patterns = [
+      /<article\b[^>]*>([\s\S]*?)<\/article>/gi,
+      /<(?:div|section)\b[^>]*(?:class|id)=["'][^"']*(?:postbody|post-content|message-content|bbWrapper|entry-content|ipsType_richText|cPost_content|topic-body|post_body|content-inner)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|section)>/gi
+    ];
+    const candidates = [];
+    for (const pattern of patterns) for (const match of html.matchAll(pattern)) if (match[1]?.length > 250) candidates.push(match[1]);
+    const sourceHtml = candidates.length ? candidates.sort((x,y) => y.length-x.length).slice(0, 12).join(" ") : html;
+    const text = decodeEntities(sourceHtml
+      .replace(/<!--[\s\S]*?-->/g, " ")
+      .replace(/<(script|style|svg|noscript|iframe|nav|header|footer|aside|form)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<(br|\/p|\/div|\/li|\/article|\/h[1-6])\b[^>]*>/gi, "\n")
+      .replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+    if (text.length < 100) throw new Error("Не вдалося витягнути текст теми. Можливо, форум вимагає авторизацію або блокує завантаження. Спробуй публічне посилання або встав текст теми вручну.");
     const data = await readData();
     const item = { id: crypto.randomUUID(), title, category: "Матеріал форуму", faction: "Усі фракції", source: parsed.href, body: text.slice(0, 50000), keywords: "", createdAt: new Date().toISOString() };
     data.knowledge.unshift(item);
@@ -221,14 +235,33 @@ app.whenReady().then(() => {
     const data = await readData();
     const q = String(question || "").trim();
     if (!q) throw new Error("Порожнє запитання.");
-    const terms = q.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(x => x.length > 2);
+    const terms = [...new Set(q.toLocaleLowerCase("uk").normalize("NFKC").split(/[^\p{L}\p{N}]+/u).filter(x => x.length > 2))];
     const ranked = data.knowledge.map(doc => {
-      const hay = [doc.title, doc.category, doc.faction, doc.keywords, doc.body].join(" ").toLowerCase();
-      const score = terms.reduce((n, term) => n + (hay.includes(term) ? (String(doc.title).toLowerCase().includes(term) ? 4 : 1) : 0), 0);
+      const title = String(doc.title || "").toLocaleLowerCase("uk");
+      const meta = [doc.category, doc.faction, doc.keywords].join(" ").toLocaleLowerCase("uk");
+      const body = String(doc.body || "").toLocaleLowerCase("uk");
+      let score = 0;
+      for (const term of terms) {
+        if (title.includes(term)) score += 8;
+        if (meta.includes(term)) score += 4;
+        score += Math.min(body.split(term).length - 1, 8);
+      }
+      const all = title + " " + meta + " " + body;
+      const covered = terms.filter(term => all.includes(term)).length;
+      score += covered * covered * 2;
       return { doc, score };
-    }).filter(x => x.score > 0).sort((a,b) => b.score - a.score).slice(0, 7);
-    const context = ranked.map((x,i) => "["+(i+1)+"] "+x.doc.title+" | "+x.doc.category+" | "+x.doc.faction+"\nДжерело: "+(x.doc.source || "Власний матеріал")+"\n"+x.doc.body.slice(0,7000)).join("\n\n");
-    const prompt = "Ти — голосовий помічник для системного звуку з усіх програм Windows. Відповідай українською, розумій українську, російську та суржик. На запитання про правила Ukraine GTA MTA спирайся на надані матеріали; не вигадуй пункти чи покарання. Якщо правило не підтверджене матеріалами, скажи «У базі немає підтвердженої відповіді». На загальні запитання відповідай на основі власних знань моделі. Відповідай стисло для усного озвучення. Якщо це не запитання і не прохання пояснити інформацію, поверни рівно __NOT_A_QUESTION__.\n\nМАТЕРІАЛИ БАЗИ:\n"+(context || "База поки порожня.");
+    }).filter(x => x.score > 0).sort((a,b) => b.score - a.score).slice(0, 5);
+    const excerptFor = doc => {
+      const body = String(doc.body || "");
+      if (body.length <= 3600) return body;
+      const lower = body.toLocaleLowerCase("uk");
+      const hits = terms.map(term => lower.indexOf(term)).filter(i => i >= 0);
+      if (!hits.length) return body.slice(0, 3600);
+      const start = Math.max(0, Math.min(...hits) - 900);
+      return (start ? "… " : "") + body.slice(start, start + 3600) + (start + 3600 < body.length ? " …" : "");
+    };
+    const context = ranked.map((x,i) => "["+(i+1)+"] "+x.doc.title+" | "+x.doc.category+" | "+x.doc.faction+"\nДжерело: "+(x.doc.source || "Власний матеріал")+"\n"+excerptFor(x.doc)).join("\n\n");
+    const prompt = "Ти — точний помічник з правил Ukraine GTA MTA. Відповідай українською, розумій українську, російську та суржик. СПОЧАТКУ шукай відповідь у наданих матеріалах форуму. Уважно зіставляй запитання з формулюваннями правил, включно з близькими словами та скороченнями. Якщо матеріали містять відповідь — дай конкретне правило, умови та покарання лише в тому обсязі, який прямо підтверджений текстом. Не домислюй і не змішуй різні правила. Якщо уривки не дають однозначної відповіді, скажи «У базі немає підтвердженої відповіді». Не відповідай загальними знаннями замість форуму. Відповідь коротка, але змістовна. Якщо це не запитання і не прохання пояснити інформацію, поверни рівно __NOT_A_QUESTION__.\n\nРЕЛЕВАНТНІ МАТЕРІАЛИ ФОРУМУ:\n"+(context || "У базі поки немає відповідних матеріалів.");
     const base = (data.settings.ollamaUrl || "http://127.0.0.1:11434").replace(/\/$/, "");
     let res;
     try {
