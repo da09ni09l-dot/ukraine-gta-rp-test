@@ -96,6 +96,7 @@ async function processAudioChunk(blob) {
     $("transcript").classList.remove("empty"); $("transcript").textContent = text;
     setCaptureStatus("Почув запитання — шукаю відповідь…");
     const response = await window.rp.answer(text);
+    if ((response.answer || "").trim() === "__NOT_A_QUESTION__") { setCaptureStatus("Слухаю далі — запитання не визначено"); return; }
     lastAnswer = response.answer; $("answer").classList.remove("empty"); $("answer").textContent = response.answer;
     $("confidence").textContent = response.sources?.length ? "Є матеріали-джерела" : "Немає підтверджених джерел";
     $("sources").innerHTML = (response.sources || []).map(s => s.url ? `<a href="${escapeHtml(s.url)}" target="_blank">${escapeHtml(s.title)} — відкрити джерело</a>` : `<span>${escapeHtml(s.title)}</span>`).join("");
