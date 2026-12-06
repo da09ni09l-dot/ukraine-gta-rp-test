@@ -118,8 +118,10 @@ async function processAudioChunk(blob) {
     const wav = await convertToWav(blob);
     const base64 = await blobToBase64(wav);
     const result = await window.rp.transcribe({ base64, mimeType: "audio/wav" });
-    const text = (result.text || "").trim();
-    if (text.length < 8 || !/[\p{L}]{3}/u.test(text)) return;
+    const text = (result.text || "").replace(/\s+/g, " ").trim();
+    const normalized = text.toLocaleLowerCase("en").replace(/[\[\]<>]/g, "").trim();
+    if (!text || /^(?:blank[_ ]audio|silence|\(silence\)|inaudible|music|noise|no speech detected)$/i.test(normalized)) return;
+    if (text.length < 2 || !/[\p{L}]{2}/u.test(text)) return;
     $("transcript").classList.remove("empty"); $("transcript").textContent = text;
     setCaptureStatus("Почув запитання — шукаю відповідь…");
     const response = await window.rp.answer(text);
