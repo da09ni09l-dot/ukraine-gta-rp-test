@@ -17,6 +17,24 @@ document.querySelectorAll("[data-tab]").forEach(btn => btn.addEventListener("cli
   if (btn.dataset.tab === "knowledge") renderDocs();
 }));
 $("topBtn").onclick = async () => { const enabled = $("topBtn").dataset.enabled !== "1"; await window.rp.alwaysOnTop(enabled); $("topBtn").dataset.enabled = enabled ? "1" : "0"; $("topBtn").textContent = "Поверх вікон: " + (enabled ? "так" : "ні"); };
+$("checkOllama").onclick = async () => {
+  const settings = {
+    ollamaUrl: $("ollamaUrl").value.trim() || "http://127.0.0.1:11434",
+    ollamaModel: $("ollamaModel").value.trim() || "qwen2.5:3b"
+  };
+  $("checkOllama").disabled = true;
+  $("checkOllama").textContent = "Перевірка…";
+  $("settingsStatus").textContent = "Перевіряю локальний сервер і тестую відповідь моделі…";
+  try {
+    const result = await window.rp.checkOllama(settings);
+    $("settingsStatus").textContent = "Підключено! Модель " + result.model + " відповідає: " + result.answer;
+  } catch (error) {
+    $("settingsStatus").textContent = "Помилка підключення: " + error.message;
+  } finally {
+    $("checkOllama").disabled = false;
+    $("checkOllama").textContent = "Перевірити Ollama";
+  }
+};
 $("saveSettings").onclick = async () => {
   const settings = { ollamaUrl: $("ollamaUrl").value.trim() || "http://127.0.0.1:11434", ollamaModel: $("ollamaModel").value.trim() || "qwen2.5:3b", whisperUrl: $("whisperUrl").value.trim() || "http://127.0.0.1:8178/inference" };
   await window.rp.saveSettings(settings); db.settings = { ...db.settings, ...settings };
