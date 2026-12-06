@@ -15,7 +15,7 @@ async function readData() {
     }
     if (!Array.isArray(data.knowledge) || data.knowledge.length === 0) data.knowledge = starterKnowledge;
     return data;
-  } catch { return { settings: { apiKey: "", chatModel: "gpt-4o-mini", transcriptionModel: "whisper-1" }, knowledge: starterKnowledge }; }
+  } catch { return { settings: { apiKey: "", ollamaUrl: "http://127.0.0.1:11434", ollamaModel: "qwen2.5:3b", whisperUrl: "http://127.0.0.1:8178/inference" }, knowledge: starterKnowledge }; }
 }
 async function writeData(data) {
   await fs.mkdir(dataDir(), { recursive: true });
@@ -47,7 +47,7 @@ app.whenReady().then(() => {
   });
   ipcMain.handle("data:get", async () => {
     const data = await readData();
-    return { settings: { hasApiKey: Boolean(data.settings.apiKey), chatModel: data.settings.chatModel || "gpt-4o-mini", transcriptionModel: data.settings.transcriptionModel || "whisper-1" }, knowledge: data.knowledge };
+    return { settings: { ollamaUrl: data.settings.ollamaUrl || "http://127.0.0.1:11434", ollamaModel: data.settings.ollamaModel || "qwen2.5:3b", whisperUrl: data.settings.whisperUrl || "http://127.0.0.1:8178/inference" }, knowledge: data.knowledge };
   });
   ipcMain.handle("settings:save", async (_e, settings) => {
     const data = await readData();
@@ -91,19 +91,20 @@ app.whenReady().then(() => {
   });
   ipcMain.handle("ai:transcribe", async (_e, payload) => {
     const data = await readData();
-    if (!data.settings.apiKey) throw new Error("Спочатку додай OpenAI API key у налаштуваннях.");
+    const endpoint = data.settings.whisperUrl || "http://127.0.0.1:8178/inference";
     const bytes = Buffer.from(payload.base64, "base64");
     const form = new FormData();
-    form.append("model", data.settings.transcriptionModel || "whisper-1");
     form.append("file", new Blob([bytes], { type: payload.mimeType || "audio/webm" }), "system-audio.webm");
-    const res = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST", headers: { Authorization: "Bearer " + data.settings.apiKey }, body: form });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.error?.message || "Помилка розпізнавання аудіо.");
-    return { text: json.text || "" };
+    form.append("response_format", "json");
+    let res;
+    try { res = await fetch(endpoint, { method: "POST", body: form, signal: AbortSignal.timeout(120000) }); }
+    catch { throw new Error("Не знайдено локальний Whisper. Запусти whisper-server на 127.0.0.1:8178 та перевір адресу в налаштуваннях."); }
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.error?.message || json.error || "Локальний Whisper не зміг розпізнати аудіо.");
+    return { text: json.text || json.transcription || "" };
   });
   ipcMain.handle("ai:answer", async (_e, question) => {
     const data = await readData();
-    if (!data.settings.apiKey) throw new Error("Додай OpenAI API key у налаштуваннях.");
     const q = String(question || "").trim();
     if (!q) throw new Error("Порожнє запитання.");
     const terms = q.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(x => x.length > 2);
@@ -113,15 +114,15 @@ app.whenReady().then(() => {
       return { doc, score };
     }).filter(x => x.score > 0).sort((a,b) => b.score - a.score).slice(0, 7);
     const context = ranked.map((x,i) => "["+(i+1)+"] "+x.doc.title+" | "+x.doc.category+" | "+x.doc.faction+"\nДжерело: "+(x.doc.source || "Власний матеріал")+"\n"+x.doc.body.slice(0,7000)).join("\n\n");
-    const prompt = "Ти — голосовий помічник, який слухає системний звук з усіх програм Windows, а не лише Discord. Відповідай українською, розумій українську, російську та суржик. Визначай запитання незалежно від того, у якій програмі його поставили. На запитання про правила Ukraine GTA MTA насамперед спирайся на надані матеріали; не вигадуй пункти, номери правил або покарання, а якщо підтвердження немає — прямо скажи «У базі немає підтвердженої відповіді». На інші загальні запитання відповідай корисно на основі загальних знань і позначай, якщо відповідь може потребувати перевірки. Відповідай стисло, придатно для усного озвучення. Якщо фрагмент не є запитанням або проханням пояснити інформацію, поверни рівно __NOT_A_QUESTION__. Додавай джерела з URL, якщо вони є. Відокремлюй точну норму від пояснення.\n\nМАТЕРІАЛИ:\n"+(context || "Поки немає матеріалів у базі.");
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + data.settings.apiKey },
-      body: JSON.stringify({ model: data.settings.chatModel || "gpt-4o-mini", temperature: 0.1, messages: [{ role: "system", content: prompt }, { role: "user", content: "Запитання з голосу: "+q+"\n\nНадай коротку відповідь і джерела." }] })
-    });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.error?.message || "Помилка AI-відповіді.");
-    return { answer: json.choices?.[0]?.message?.content || "Не вдалося сформувати відповідь.", sources: ranked.map(x => ({ title: x.doc.title, url: x.doc.source || "" })) };
+    const prompt = "Ти — голосовий помічник для системного звуку з усіх програм Windows. Відповідай українською, розумій українську, російську та суржик. На запитання про правила Ukraine GTA MTA спирайся на надані матеріали; не вигадуй пункти чи покарання. Якщо правило не підтверджене матеріалами, скажи «У базі немає підтвердженої відповіді». На загальні запитання відповідай на основі власних знань моделі. Відповідай стисло для усного озвучення. Якщо це не запитання і не прохання пояснити інформацію, поверни рівно __NOT_A_QUESTION__.\n\nМАТЕРІАЛИ БАЗИ:\n"+(context || "База поки порожня.");
+    const base = (data.settings.ollamaUrl || "http://127.0.0.1:11434").replace(/\/$/, "");
+    let res;
+    try {
+      res = await fetch(base + "/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: data.settings.ollamaModel || "qwen2.5:3b", stream: false, messages: [{ role: "system", content: prompt }, { role: "user", content: "Запитання з голосу: "+q+"\nНадай коротку відповідь." }] }), signal: AbortSignal.timeout(180000) });
+    } catch { throw new Error("Не вдалося під'єднатися до Ollama. Встанови Ollama, запусти її та завантаж модель qwen2.5:3b."); }
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.error || "Помилка локальної AI-моделі. Перевір, чи завантажена модель.");
+    return { answer: json.message?.content || "Локальна модель не повернула відповідь.", sources: ranked.map(x => ({ title: x.doc.title, url: x.doc.source || "" })) };
   });
   ipcMain.handle("window:always-on-top", (_e, value) => { win?.setAlwaysOnTop(Boolean(value)); return true; });
   ipcMain.handle("app:version", () => app.getVersion());
