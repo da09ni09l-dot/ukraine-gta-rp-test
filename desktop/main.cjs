@@ -89,6 +89,29 @@ app.whenReady().then(() => {
     await writeData(data);
     return item;
   });
+  ipcMain.handle("ollama:check", async (_e, settings = {}) => {
+    const base = String(settings.ollamaUrl || "http://127.0.0.1:11434").replace(/\/$/, "");
+    const model = String(settings.ollamaModel || "qwen2.5:3b").trim();
+    let tagsResponse;
+    try {
+      tagsResponse = await fetch(base + "/api/tags", { signal: AbortSignal.timeout(8000) });
+    } catch {
+      throw new Error("Ollama недоступна. Переконайся, що програма Ollama запущена та адреса правильна.");
+    }
+    const tags = await tagsResponse.json().catch(() => ({}));
+    if (!tagsResponse.ok) throw new Error("Ollama повернула HTTP " + tagsResponse.status + ".");
+    const found = (tags.models || []).some(item => item.name === model || item.model === model);
+    if (!found) throw new Error("Модель " + model + " не знайдена. Завантаж її командою: ollama pull " + model);
+    const response = await fetch(base + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model, stream: false, messages: [{ role: "user", content: "Відповідай одним словом: готово" }] }),
+      signal: AbortSignal.timeout(90000)
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Помилка тестового запиту до Ollama.");
+    return { ok: true, model, answer: result.message?.content || "Модель відповіла." };
+  });
   ipcMain.handle("ai:transcribe", async (_e, payload) => {
     const data = await readData();
     const endpoint = data.settings.whisperUrl || "http://127.0.0.1:8178/inference";
