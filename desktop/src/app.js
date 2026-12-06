@@ -52,7 +52,7 @@ async function startCapture() {
     mediaStream.getVideoTracks().forEach(t => t.stop());
     if (!mediaStream.getAudioTracks().length) throw new Error("Windows не передав системний аудіопотік. Перевір підтримку loopback та пристрій виводу.");
     isCapturing = true;
-    $("startBtn").disabled = true; $("stopBtn").disabled = false; $("audioBadge").textContent = "● Системне аудіо активне"; $("audioBadge").classList.remove("muted"); setCaptureStatus("Слухаю системний звук Discord…");
+    $("startBtn").disabled = true; $("stopBtn").disabled = false; $("audioBadge").textContent = "● Системне аудіо активне"; $("audioBadge").classList.remove("muted"); setCaptureStatus("Слухаю системний звук з усіх програм…");
     recordNextSegment();
   } catch (e) { stopCapture(); alert(e.message || "Не вдалося запустити захоплення аудіо."); }
 }
