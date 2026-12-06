@@ -303,21 +303,96 @@ app.whenReady().then(() => {
     if (!q) throw new Error("Порожнє запитання.");
     const stopWords = new Set(["what","whats","what’s","this","that","the","and","for","with","про","що","це","як","яка","який","яке","та","чи","для","при","від","до","на","в","у","з"]); 
     const terms = [...new Set(q.toLocaleLowerCase("uk").normalize("NFKC").split(/[^\p{L}\p{N}]+/u).filter(x => x.length >= 2 && !stopWords.has(x)))];
-    const ranked = data.knowledge.map(doc => {
+    const stopWords = new Set(["what","whats","what’s","this","that","the","and","for","with","про","що","це","як","яка","який","яке","та","чи","для","при","від","до","на","в","у","з"]);
+    const terms = [...new Set(q.toLocaleLowerCase("uk").normalize("NFKC").split(/[^\p{L}\p{N}]+/u).filter(x => x.length >= 2 && !stopWords.has(x)))];
+    const rankDocs = docs => docs.map(doc => {
       const title = String(doc.title || "").toLocaleLowerCase("uk");
       const meta = [doc.category, doc.faction, doc.keywords].join(" ").toLocaleLowerCase("uk");
       const body = String(doc.body || "").toLocaleLowerCase("uk");
       let score = 0;
       for (const term of terms) {
-        if (title.includes(term)) score += 8;
-        if (meta.includes(term)) score += 4;
-        score += Math.min(body.split(term).length - 1, 8);
+        const stem = term.length >= 6 ? term.slice(0, 5) : term;
+        if (title.includes(term)) score += 10;
+        else if (stem !== term && title.includes(stem)) score += 5;
+        if (meta.includes(term)) score += 5;
+        else if (stem !== term && meta.includes(stem)) score += 2;
+        const hits = Math.min(Math.max(0, body.split(term).length - 1), 10);
+        score += hits * 2;
+        if (!hits && stem !== term) score += Math.min(Math.max(0, body.split(stem).length - 1), 5);
       }
       const all = title + " " + meta + " " + body;
-      const covered = terms.filter(term => all.includes(term)).length;
+      const covered = terms.filter(term => all.includes(term) || (term.length >= 6 && all.includes(term.slice(0,5)))).length;
       score += covered * covered * 2;
       return { doc, score };
     }).filter(x => x.score > 0).sort((a,b) => b.score - a.score).slice(0, 5);
+    let knowledge = data.knowledge || [];
+    let ranked = rankDocs(knowledge);
+
+    // If the saved knowledge base has no useful match, search the public forum itself.
+    if ((!ranked.length || ranked[0].score < 5) && terms.length) {
+      const liveDocs = [];
+      const searchUrls = [
+        "https://forum.ukraine-gta.com.ua/search/?q=" + encodeURIComponent(q),
+        "https://forum.ukraine-gta.com.ua/search/search?keywords=" + encodeURIComponent(q)
+      ];
+      for (const searchUrl of searchUrls) {
+        try {
+          const searchResponse = await fetch(searchUrl, {
+            headers: { "User-Agent": "Mozilla/5.0 (compatible; UkraineGTA-RP-Assistant/0.3.3)", "Accept-Language": "uk-UA,uk;q=0.9,en;q=0.8" },
+            signal: AbortSignal.timeout(5000)
+          });
+          if (!searchResponse.ok) continue;
+          const searchHtml = await searchResponse.text();
+          const links = [];
+          for (const match of searchHtml.matchAll(/<a\b[^>]*href=["']([^"'#]+)["'][^>]*>/gi)) {
+            try {
+              const u = new URL(match[1].replace(/&amp;/g, "&"), "https://forum.ukraine-gta.com.ua");
+              if (u.hostname === "forum.ukraine-gta.com.ua" && u.pathname.includes("/threads/")) links.push(u.href);
+            } catch {}
+          }
+          const threadUrls = [...new Set(links)].filter(url => !/\/page-\d+\/?$/i.test(new URL(url).pathname)).slice(0, 3);
+          if (!threadUrls.length) continue;
+          for (const url of threadUrls) {
+            try {
+              const threadResponse = await fetch(url, {
+                headers: { "User-Agent": "Mozilla/5.0 (compatible; UkraineGTA-RP-Assistant/0.3.3)", "Accept-Language": "uk-UA,uk;q=0.9,en;q=0.8" },
+                signal: AbortSignal.timeout(6500)
+              });
+              if (!threadResponse.ok) continue;
+              const html = await threadResponse.text();
+              const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "Тема форуму").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+              const articles = [...html.matchAll(/<article\b[^>]*>([\s\S]*?)<\/article>/gi)].map(m => m[1]);
+              const raw = articles.length ? articles.join("\n") : html;
+              const body = raw
+                .replace(/<!--[\s\S]*?-->/g, " ")
+                .replace(/<(script|style|svg|noscript|iframe|nav|header|footer|aside|form)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+                .replace(/<(br|\/p|\/div|\/li|\/h[1-6])\b[^>]*>/gi, "\n")
+                .replace(/<[^>]+>/g, " ")
+                .replace(/&nbsp;|&#160;/gi, " ").replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;/gi, "'")
+                .replace(/\s+/g, " ").trim();
+              if (body.length > 180) liveDocs.push({
+                id: crypto.randomUUID(), title, category: "Знайдено на форумі",
+                faction: "Усі фракції", source: url, body: body.slice(0, 45000),
+                keywords: terms.join(" "), createdAt: new Date().toISOString()
+              });
+            } catch {}
+          }
+          if (liveDocs.length) break;
+        } catch {}
+      }
+      if (liveDocs.length) {
+        const knownSources = new Set(knowledge.map(doc => String(doc.source || "").replace(/\/$/, "")));
+        const freshDocs = liveDocs.filter(doc => !knownSources.has(String(doc.source).replace(/\/$/, "")));
+        if (freshDocs.length) {
+          knowledge = [...freshDocs, ...knowledge];
+          data.knowledge = knowledge;
+          await writeData(data);
+        }
+        ranked = rankDocs(knowledge);
+      }
+    }
+    // With no lexical match, let the model inspect a small fallback set instead of receiving an empty context.
+    if (!ranked.length && knowledge.length) ranked = knowledge.slice(0, 5).map(doc => ({ doc, score: 0 }));
     const excerptFor = doc => {
       const body = String(doc.body || "");
       if (body.length <= 3600) return body;
