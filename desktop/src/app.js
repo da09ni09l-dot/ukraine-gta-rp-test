@@ -115,8 +115,9 @@ async function drainAudioQueue() {
 async function processAudioChunk(blob) {
   if (!isCapturing) return;
   try {
-    const base64 = await blobToBase64(blob);
-    const result = await window.rp.transcribe({ base64, mimeType: blob.type || "audio/webm" });
+    const wav = await convertToWav(blob);
+    const base64 = await blobToBase64(wav);
+    const result = await window.rp.transcribe({ base64, mimeType: "audio/wav" });
     const text = (result.text || "").trim();
     if (text.length < 8 || !/[\p{L}]{3}/u.test(text)) return;
     $("transcript").classList.remove("empty"); $("transcript").textContent = text;
@@ -128,6 +129,39 @@ async function processAudioChunk(blob) {
     $("sources").innerHTML = (response.sources || []).map(s => s.url ? `<a href="${escapeHtml(s.url)}" target="_blank">${escapeHtml(s.title)} — відкрити джерело</a>` : `<span>${escapeHtml(s.title)}</span>`).join("");
     $("copyAnswer").disabled = false; addHistory(text, response.answer); setCaptureStatus("Готовий до наступного запитання");
   } catch (e) { setCaptureStatus("Помилка: " + e.message); }
+}
+async function convertToWav(blob) {
+  const audioContext = new AudioContext();
+  try {
+    const decoded = await audioContext.decodeAudioData(await blob.arrayBuffer());
+    const targetRate = 16000;
+    const frameCount = Math.ceil(decoded.duration * targetRate);
+    const offline = new OfflineAudioContext(1, frameCount, targetRate);
+    const source = offline.createBufferSource(); source.buffer = decoded;
+    const mono = offline.createGain(); mono.gain.value = 1 / Math.max(1, decoded.numberOfChannels);
+    if (decoded.numberOfChannels > 1) {
+      const merger = offline.createChannelMerger(1);
+      const splitter = offline.createChannelSplitter(decoded.numberOfChannels);
+      source.connect(splitter);
+      for (let channel = 0; channel < decoded.numberOfChannels; channel++) {
+        const gain = offline.createGain(); gain.gain.value = 1 / decoded.numberOfChannels;
+        splitter.connect(gain, channel); gain.connect(merger, 0, 0);
+      }
+      merger.connect(offline.destination);
+    } else { source.connect(offline.destination); }
+    source.start(0);
+    const rendered = await offline.startRendering();
+    const samples = rendered.getChannelData(0);
+    const buffer = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(buffer);
+    const write = (offset, value) => { for (let i = 0; i < value.length; i++) view.setUint8(offset + i, value.charCodeAt(i)); };
+    write(0, "RIFF"); view.setUint32(4, 36 + samples.length * 2, true); write(8, "WAVE");
+    write(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, targetRate, true); view.setUint32(28, targetRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+    write(36, "data"); view.setUint32(40, samples.length * 2, true);
+    for (let i = 0; i < samples.length; i++) { const value = Math.max(-1, Math.min(1, samples[i])); view.setInt16(44 + i * 2, value < 0 ? value * 0x8000 : value * 0x7fff, true); }
+    return new Blob([buffer], { type: "audio/wav" });
+  } finally { await audioContext.close(); }
 }
 function blobToBase64(blob) { return new Promise((resolve,reject) => { const reader = new FileReader(); reader.onloadend = () => resolve(String(reader.result).split(",")[1]); reader.onerror = reject; reader.readAsDataURL(blob); }); }
 $("copyAnswer").onclick = async () => { if (lastAnswer) await navigator.clipboard.writeText(lastAnswer); };
