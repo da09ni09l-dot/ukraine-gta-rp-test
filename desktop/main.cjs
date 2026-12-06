@@ -341,77 +341,13 @@ app.whenReady().then(() => {
     const topDocText = ranked[0] ? [ranked[0].doc.title, ranked[0].doc.category, ranked[0].doc.faction, ranked[0].doc.keywords, ranked[0].doc.body].join(" ").toLocaleLowerCase("uk") : "";
     const queryCoverage = terms.length ? terms.filter(term => topDocText.includes(term) || (term.length >= 6 && topDocText.includes(term.slice(0, 5)))).length / terms.length : 0;
 
-    // Search the live forum not only on zero matches: weak/partial lexical matches often point to unrelated rules.
-    // Short queries and abbreviations need the live search too, because one common token is not reliable evidence.
-    if ((!ranked.length || ranked[0].score < 15 || queryCoverage < 0.6 || terms.length <= 2) && terms.length) {
-      const liveDocs = [];
-      const searchUrls = [
-        "https://forum.ukraine-gta.com.ua/search/?q=" + encodeURIComponent(q),
-        "https://forum.ukraine-gta.com.ua/search/search?keywords=" + encodeURIComponent(q)
-      ];
-      for (const searchUrl of searchUrls) {
-        try {
-          const searchResponse = await fetch(searchUrl, {
-            headers: { "User-Agent": "Mozilla/5.0 (compatible; UkraineGTA-RP-Assistant/0.3.3)", "Accept-Language": "uk-UA,uk;q=0.9,en;q=0.8" },
-            signal: AbortSignal.timeout(5000)
-          });
-          if (!searchResponse.ok) continue;
-          const searchHtml = await searchResponse.text();
-          const links = [];
-          for (const match of searchHtml.matchAll(/<a\b[^>]*href=["']([^"'#]+)["'][^>]*>/gi)) {
-            try {
-              const u = new URL(match[1].replace(/&amp;/g, "&"), "https://forum.ukraine-gta.com.ua");
-              if (u.hostname === "forum.ukraine-gta.com.ua" && u.pathname.includes("/threads/")) links.push(u.href);
-            } catch {}
-          }
-          const threadUrls = [...new Set(links)].filter(url => !/\/page-\d+\/?$/i.test(new URL(url).pathname)).slice(0, 3);
-          if (!threadUrls.length) continue;
-          for (const url of threadUrls) {
-            try {
-              const threadResponse = await fetch(url, {
-                headers: { "User-Agent": "Mozilla/5.0 (compatible; UkraineGTA-RP-Assistant/0.3.3)", "Accept-Language": "uk-UA,uk;q=0.9,en;q=0.8" },
-                signal: AbortSignal.timeout(6500)
-              });
-              if (!threadResponse.ok) continue;
-              const html = await threadResponse.text();
-              const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "Тема форуму").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-              const articles = [...html.matchAll(/<article\b[^>]*>([\s\S]*?)<\/article>/gi)].map(m => m[1]);
-              const raw = articles.length ? articles.join("\n") : html;
-              const body = raw
-                .replace(/<!--[\s\S]*?-->/g, " ")
-                .replace(/<(script|style|svg|noscript|iframe|nav|header|footer|aside|form)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
-                .replace(/<(br|\/p|\/div|\/li|\/h[1-6])\b[^>]*>/gi, "\n")
-                .replace(/<[^>]+>/g, " ")
-                .replace(/&nbsp;|&#160;/gi, " ").replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;/gi, "'")
-                .replace(/\s+/g, " ").trim();
-              if (body.length > 180) liveDocs.push({
-                id: crypto.randomUUID(), title, category: "Знайдено на форумі",
-                faction: "Усі фракції", source: url, body: body.slice(0, 45000),
-                keywords: terms.join(" "), createdAt: new Date().toISOString()
-              });
-            } catch {}
-          }
-          if (liveDocs.length) break;
-        } catch {}
-      }
-      if (liveDocs.length) {
-        const knownSources = new Set(knowledge.map(doc => String(doc.source || "").replace(/\/$/, "")));
-        const freshDocs = liveDocs.filter(doc => !knownSources.has(String(doc.source).replace(/\/$/, "")));
-        if (freshDocs.length) {
-          knowledge = [...freshDocs, ...knowledge];
-          data.knowledge = knowledge;
-          await writeData(data);
-        }
-        ranked = rankDocs(knowledge);
-      }
-    }
-    // With no lexical match, let the model inspect a small fallback set instead of receiving an empty context.
+    // Search only the user's saved text library: no URL dependency or network delay.\n    // With no lexical match, let the model inspect a small fallback set instead of receiving an empty context.
     if (!ranked.length && knowledge.length) ranked = knowledge.slice(0, 5).map(doc => ({ doc, score: 0 }));
     const excerptFor = item => {
       if (item.excerpts?.length) return item.excerpts.join("\\n[… інший фрагмент …]\\n").slice(0, 5200);
       return String(item.doc.body || "").slice(0, 1800);
     };
-    const context = ranked.map((x,i) => "["+(i+1)+"] "+x.doc.title+" | "+x.doc.category+" | "+x.doc.faction+"\nДжерело: "+(x.doc.source || "Власний матеріал")+"\n"+excerptFor(x.doc)).join("\n\n");
+    const context = ranked.map((x,i) => "["+(i+1)+"] "+x.doc.title+" | "+x.doc.category+" | "+x.doc.faction+"\nДжерело: "+(x.doc.source || "Власний матеріал")+"\n"+excerptFor(x)).join("\n\n");
     const prompt = "Ти — екзаменаційний помічник з правил UKRAINE GTA. ТВОЄ ГОЛОВНЕ ЗАВДАННЯ — ВІДПОВІСТИ НА ПОСТАВЛЕНЕ ЗАПИТАННЯ, а не переказувати назви документів чи перелік джерел. Завжди відповідай українською, навіть якщо запитання розпізнане англійською або російською. Спочатку визнач, яке саме правило або ситуацію питають. Потім знайди у фрагментах конкретний пункт і сформулюй пряму відповідь. Починай з відповіді по суті, наприклад: «Так, це порушення…», «Ні, за цим пунктом…», «Гравець повинен…». Якщо в матеріалах є номер пункту, термін покарання, сума штрафу або умова — обов’язково вкажи їх точно. Не вигадуй відсутніх деталей. Не пиши опис документа на кшталт «Це витяг із загальних правил…», не пиши «Є матеріали-джерела», «Знайдено джерела» або просто список посилань замість відповіді. Посилання на джерела показуються інтерфейсом окремо. Якщо контекст містить лише назву документа і не містить потрібного правила, чесно скажи: «У завантажених матеріалах не знайшов конкретного пункту для цієї ситуації». Якщо матеріал містить часткову відповідь — дай цю частину та чітко зазнач, чого саме бракує. Не відповідай загальними знаннями замість правил форуму. Відповідь 1–5 коротких речень, за потреби додай маркований список. Якщо повідомлення не є запитанням і не просить пояснення, поверни рівно __NOT_A_QUESTION__.\\n\\nЗАПИТАННЯ ГРАВЦЯ:\\n"+q+"\\n\\nФРАГМЕНТИ ПРАВИЛ ІЗ БАЗИ ЗНАНЬ (використовуй їх як докази, не переказуй їх замість відповіді):\\n"+(context || "У базі поки немає відповідних матеріалів.");
     const provider = data.settings.aiProvider || "ollama";
     let answer = "";
