@@ -70,13 +70,6 @@ $("saveDoc").onclick = async () => {
   ["docTitle","docKeywords","docBody"].forEach(id => $(id).value = "");
   renderDocs(); alert("Матеріал збережено.");
 };
-$("importUrl").onclick = async () => {
-  const url = $("forumUrl").value.trim(); if (!url) return;
-  $("importUrl").disabled = true; $("importUrl").textContent = "Завантаження…";
-  try { const item = await window.rp.importForumUrl(url); db.knowledge.unshift(item); $("forumUrl").value = ""; renderDocs(); alert("Імпортовано: " + item.title + "\nСторінок / тем завантажено: " + (item.pagesImported || 1) + "\nТепер можна ставити запитання за цим матеріалом."); }
-  catch (e) { alert(e.message); }
-  finally { $("importUrl").disabled = false; $("importUrl").textContent = "Завантажити"; }
-};
 function renderDocs() {
   const q = ($("docSearch").value || "").toLowerCase();
   const items = db.knowledge.filter(d => [d.title,d.body,d.category,d.faction,d.keywords].join(" ").toLowerCase().includes(q));
