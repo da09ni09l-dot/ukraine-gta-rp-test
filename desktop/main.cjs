@@ -325,9 +325,12 @@ app.whenReady().then(() => {
     }).filter(x => x.score > 0).sort((a,b) => b.score - a.score).slice(0, 5);
     let knowledge = data.knowledge || [];
     let ranked = rankDocs(knowledge);
+    const topDocText = ranked[0] ? [ranked[0].doc.title, ranked[0].doc.category, ranked[0].doc.faction, ranked[0].doc.keywords, ranked[0].doc.body].join(" ").toLocaleLowerCase("uk") : "";
+    const queryCoverage = terms.length ? terms.filter(term => topDocText.includes(term) || (term.length >= 6 && topDocText.includes(term.slice(0, 5)))).length / terms.length : 0;
 
-    // If the saved knowledge base has no useful match, search the public forum itself.
-    if ((!ranked.length || ranked[0].score < 5) && terms.length) {
+    // Search the live forum not only on zero matches: weak/partial lexical matches often point to unrelated rules.
+    // Short queries and abbreviations need the live search too, because one common token is not reliable evidence.
+    if ((!ranked.length || ranked[0].score < 15 || queryCoverage < 0.6 || terms.length <= 2) && terms.length) {
       const liveDocs = [];
       const searchUrls = [
         "https://forum.ukraine-gta.com.ua/search/?q=" + encodeURIComponent(q),
