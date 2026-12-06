@@ -47,7 +47,6 @@ function escapeHtml(s="") { return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;"
 $("startBtn").onclick = startCapture;
 $("stopBtn").onclick = stopCapture;
 async function startCapture() {
-  if (!db.settings.hasApiKey) { alert("Спочатку відкрий Налаштування та додай OpenAI API key."); document.querySelector('[data-tab="settings"]').click(); return; }
   try {
     mediaStream = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: true });
     mediaStream.getVideoTracks().forEach(t => t.stop());
