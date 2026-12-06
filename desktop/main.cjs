@@ -235,7 +235,8 @@ app.whenReady().then(() => {
     const data = await readData();
     const q = String(question || "").trim();
     if (!q) throw new Error("Порожнє запитання.");
-    const terms = [...new Set(q.toLocaleLowerCase("uk").normalize("NFKC").split(/[^\p{L}\p{N}]+/u).filter(x => x.length > 2))];
+    const stopWords = new Set(["what","whats","what’s","this","that","the","and","for","with","про","що","це","як","яка","який","яке","та","чи","для","при","від","до","на","в","у","з"]); 
+    const terms = [...new Set(q.toLocaleLowerCase("uk").normalize("NFKC").split(/[^\p{L}\p{N}]+/u).filter(x => x.length >= 2 && !stopWords.has(x)))];
     const ranked = data.knowledge.map(doc => {
       const title = String(doc.title || "").toLocaleLowerCase("uk");
       const meta = [doc.category, doc.faction, doc.keywords].join(" ").toLocaleLowerCase("uk");
