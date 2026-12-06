@@ -5,6 +5,9 @@ on:
     paths:
       - "desktop/**"
       - ".github/workflows/build-windows-launcher.yml"
+concurrency:
+  group: windows-launcher-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: windows-latest
@@ -20,6 +23,11 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install
+      - name: Check JavaScript syntax
+        run: |
+          node --check main.cjs
+          node --check preload.cjs
+          node --check src/app.js
       - name: Build NSIS installer
         run: npm run dist:win
       - name: Upload installer
