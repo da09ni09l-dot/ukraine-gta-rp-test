@@ -76,7 +76,6 @@ app.whenReady().then(() => {
     const bytes = Buffer.from(payload.base64, "base64");
     const form = new FormData();
     form.append("model", data.settings.transcriptionModel || "whisper-1");
-    form.append("language", "uk");
     form.append("file", new Blob([bytes], { type: payload.mimeType || "audio/webm" }), "discord-audio.webm");
     const res = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST", headers: { Authorization: "Bearer " + data.settings.apiKey }, body: form });
     const json = await res.json();
