@@ -3,12 +3,14 @@ let db = { settings: {}, knowledge: [] };
 let mediaStream = null, recorder = null, isCapturing = false, processingQueue = false, audioQueue = [], lastAnswer = "";
 const historyItems = [];
 async function init() {
+  window.rp.onWhisperStatus(message => { const el = $("whisperStatus"); if (el) el.textContent = message; });
   db = await window.rp.getData();
   db.settings ||= {}; db.knowledge ||= [];
   $("ollamaUrl").value = db.settings.ollamaUrl || "http://127.0.0.1:11434";
   $("ollamaModel").value = db.settings.ollamaModel || "qwen2.5:3b";
   $("whisperUrl").value = db.settings.whisperUrl || "http://127.0.0.1:8178/inference";
   renderDocs(); renderHistory();
+  window.rp.setupWhisper().catch(() => {});
 }
 document.querySelectorAll("[data-tab]").forEach(btn => btn.addEventListener("click", () => {
   document.querySelectorAll("[data-tab]").forEach(x => x.classList.toggle("active", x === btn));
@@ -17,6 +19,12 @@ document.querySelectorAll("[data-tab]").forEach(btn => btn.addEventListener("cli
   if (btn.dataset.tab === "knowledge") renderDocs();
 }));
 $("topBtn").onclick = async () => { const enabled = $("topBtn").dataset.enabled !== "1"; await window.rp.alwaysOnTop(enabled); $("topBtn").dataset.enabled = enabled ? "1" : "0"; $("topBtn").textContent = "Поверх вікон: " + (enabled ? "так" : "ні"); };
+$("setupWhisper").onclick = async () => {
+  $("setupWhisper").disabled = true; $("setupWhisper").textContent = "Підготовка…";
+  try { await window.rp.setupWhisper(); }
+  catch (error) { $("whisperStatus").textContent = "Помилка Whisper: " + error.message; }
+  finally { $("setupWhisper").disabled = false; $("setupWhisper").textContent = "Налаштувати Whisper"; }
+};
 $("checkOllama").onclick = async () => {
   const settings = {
     ollamaUrl: $("ollamaUrl").value.trim() || "http://127.0.0.1:11434",
