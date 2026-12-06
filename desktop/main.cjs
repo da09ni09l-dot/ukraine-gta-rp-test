@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, desktopCapturer, session } = require("electron");
+const { app, BrowserWindow, ipcMain, desktopCapturer, session, safeStorage } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs/promises");
 const starterKnowledge = require("./starter-knowledge.json");
@@ -9,13 +9,23 @@ const dataFile = () => path.join(dataDir(), "rp-assistant-data.json");
 async function readData() {
   try {
     const data = JSON.parse(await fs.readFile(dataFile(), "utf8"));
+    data.settings ||= {};
+    if (data.settings.apiKeyEncrypted && safeStorage.isEncryptionAvailable()) {
+      data.settings.apiKey = safeStorage.decryptString(Buffer.from(data.settings.apiKeyEncrypted, "base64"));
+    }
     if (!Array.isArray(data.knowledge) || data.knowledge.length === 0) data.knowledge = starterKnowledge;
     return data;
   } catch { return { settings: { apiKey: "", chatModel: "gpt-4o-mini", transcriptionModel: "whisper-1" }, knowledge: starterKnowledge }; }
 }
 async function writeData(data) {
   await fs.mkdir(dataDir(), { recursive: true });
-  await fs.writeFile(dataFile(), JSON.stringify(data, null, 2), "utf8");
+  const stored = JSON.parse(JSON.stringify(data));
+  const apiKey = stored.settings?.apiKey || "";
+  if (apiKey && safeStorage.isEncryptionAvailable()) {
+    stored.settings.apiKeyEncrypted = safeStorage.encryptString(apiKey).toString("base64");
+    delete stored.settings.apiKey;
+  }
+  await fs.writeFile(dataFile(), JSON.stringify(stored, null, 2), "utf8");
 }
 function createWindow() {
   win = new BrowserWindow({
@@ -35,10 +45,15 @@ app.whenReady().then(() => {
       callback({ video: sources[0], audio: "loopback" });
     } catch { callback({}); }
   });
-  ipcMain.handle("data:get", async () => readData());
+  ipcMain.handle("data:get", async () => {
+    const data = await readData();
+    return { settings: { hasApiKey: Boolean(data.settings.apiKey), chatModel: data.settings.chatModel || "gpt-4o-mini", transcriptionModel: data.settings.transcriptionModel || "whisper-1" }, knowledge: data.knowledge };
+  });
   ipcMain.handle("settings:save", async (_e, settings) => {
     const data = await readData();
-    data.settings = { ...data.settings, ...settings };
+    const incoming = { ...settings };
+    if (!incoming.apiKey) delete incoming.apiKey;
+    data.settings = { ...data.settings, ...incoming };
     await writeData(data);
     return { ok: true };
   });
