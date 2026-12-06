@@ -142,7 +142,7 @@ async function processAudioChunk(blob) {
     const response = await window.rp.answer(text);
     if ((response.answer || "").trim() === "__NOT_A_QUESTION__") { setCaptureStatus("Слухаю далі — запитання не визначено"); return; }
     lastAnswer = response.answer; $("answer").classList.remove("empty"); $("answer").textContent = response.answer;
-    $("confidence").textContent = response.sources?.length ? "Є матеріали-джерела" : "Немає підтверджених джерел";
+    $("confidence").textContent = response.sources?.length ? "Відповідь підтверджена правилами" : "Потрібна перевірка бази знань";
     $("sources").innerHTML = (response.sources || []).map(s => s.url ? `<a href="${escapeHtml(s.url)}" target="_blank">${escapeHtml(s.title)} — відкрити джерело</a>` : `<span>${escapeHtml(s.title)}</span>`).join("");
     $("copyAnswer").disabled = false; addHistory(text, response.answer); setCaptureStatus("Готовий до наступного запитання");
   } catch (e) { setCaptureStatus("Помилка: " + e.message); }
