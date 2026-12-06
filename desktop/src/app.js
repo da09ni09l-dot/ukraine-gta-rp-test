@@ -128,7 +128,9 @@ async function processAudioChunk(blob) {
     const result = await window.rp.transcribe({ base64, mimeType: "audio/wav" });
     const text = (result.text || "").replace(/\s+/g, " ").trim();
     const normalized = text.toLocaleLowerCase("en").replace(/[\[\]<>]/g, "").trim();
-    if (!text || /^(?:blank[_ ]audio|silence|\(silence\)|inaudible|music|noise|no speech detected)$/i.test(normalized)) return;
+    if (!text || /^(?:blank[_ ]audio|silence|\(silence\)|inaudible|music|music playing|background music|noise|no speech detected|applause|laughter)$/i.test(normalized)) return;
+    // Відкидаємо англомовні підписи музики та шуму Whisper: помічник слухає українську розмову.
+    if (!/[А-Яа-яІіЇїЄєҐґ]/u.test(text)) return;
     if (text.length < 2 || !/[\p{L}]{2}/u.test(text)) return;
     $("transcript").classList.remove("empty"); $("transcript").textContent = text;
     setCaptureStatus("Почув запитання — шукаю відповідь…");
