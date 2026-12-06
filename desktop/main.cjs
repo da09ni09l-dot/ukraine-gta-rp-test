@@ -1,13 +1,17 @@
 const { app, BrowserWindow, ipcMain, desktopCapturer, session } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs/promises");
+const starterKnowledge = require("./starter-knowledge.json");
 
 let win;
 const dataDir = () => app.getPath("userData");
 const dataFile = () => path.join(dataDir(), "rp-assistant-data.json");
 async function readData() {
-  try { return JSON.parse(await fs.readFile(dataFile(), "utf8")); }
-  catch { return { settings: { apiKey: "", chatModel: "gpt-4o-mini", transcriptionModel: "whisper-1" }, knowledge: [] }; }
+  try {
+    const data = JSON.parse(await fs.readFile(dataFile(), "utf8"));
+    if (!Array.isArray(data.knowledge) || data.knowledge.length === 0) data.knowledge = starterKnowledge;
+    return data;
+  } catch { return { settings: { apiKey: "", chatModel: "gpt-4o-mini", transcriptionModel: "whisper-1" }, knowledge: starterKnowledge }; }
 }
 async function writeData(data) {
   await fs.mkdir(dataDir(), { recursive: true });
