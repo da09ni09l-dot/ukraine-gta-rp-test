@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld("rp", {
   deleteKnowledge: id => ipcRenderer.invoke("knowledge:delete", id),
   importForumUrl: url => ipcRenderer.invoke("knowledge:import-url", url),
   transcribe: payload => ipcRenderer.invoke("ai:transcribe", payload),
+  checkOllama: settings => ipcRenderer.invoke("ollama:check", settings),
   answer: question => ipcRenderer.invoke("ai:answer", question),
   alwaysOnTop: value => ipcRenderer.invoke("window:always-on-top", value),
   version: () => ipcRenderer.invoke("app:version")
