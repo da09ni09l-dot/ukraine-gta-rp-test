@@ -303,26 +303,39 @@ app.whenReady().then(() => {
     if (!q) throw new Error("Порожнє запитання.");
     const stopWords = new Set(["what","whats","what’s","this","that","the","and","for","with","про","що","це","як","яка","який","яке","та","чи","для","при","від","до","на","в","у","з"]);
     const terms = [...new Set(q.toLocaleLowerCase("uk").normalize("NFKC").split(/[^\p{L}\p{N}]+/u).filter(x => x.length >= 2 && !stopWords.has(x)))];
+    const normalize = value => String(value || "").toLocaleLowerCase("uk").normalize("NFKC").replace(/['’’]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    const stemOf = term => term.length >= 6 ? term.slice(0, 5) : term;
     const rankDocs = docs => docs.map(doc => {
-      const title = String(doc.title || "").toLocaleLowerCase("uk");
-      const meta = [doc.category, doc.faction, doc.keywords].join(" ").toLocaleLowerCase("uk");
-      const body = String(doc.body || "").toLocaleLowerCase("uk");
-      let score = 0;
-      for (const term of terms) {
-        const stem = term.length >= 6 ? term.slice(0, 5) : term;
-        if (title.includes(term)) score += 10;
-        else if (stem !== term && title.includes(stem)) score += 5;
-        if (meta.includes(term)) score += 5;
-        else if (stem !== term && meta.includes(stem)) score += 2;
-        const hits = Math.min(Math.max(0, body.split(term).length - 1), 10);
-        score += hits * 2;
-        if (!hits && stem !== term) score += Math.min(Math.max(0, body.split(stem).length - 1), 5);
+      const title = normalize(doc.title);
+      const meta = normalize([doc.category, doc.faction, doc.keywords].join(" "));
+      const body = String(doc.body || "");
+      const normalizedBody = normalize(body);
+      const sentences = body.split(/(?<=[.!?])\s+|\n+/).map(x => x.trim()).filter(Boolean);
+      const chunks = [];
+      let chunk = "";
+      for (const sentence of sentences) {
+        if (chunk.length + sentence.length > 1300 && chunk) { chunks.push(chunk); chunk = ""; }
+        chunk += (chunk ? " " : "") + sentence;
       }
-      const all = title + " " + meta + " " + body;
-      const covered = terms.filter(term => all.includes(term) || (term.length >= 6 && all.includes(term.slice(0,5)))).length;
-      score += covered * covered * 2;
-      return { doc, score };
-    }).filter(x => x.score > 0).sort((a,b) => b.score - a.score).slice(0, 5);
+      if (chunk) chunks.push(chunk);
+      if (!chunks.length && body.trim()) chunks.push(body.slice(0, 1300));
+      const scoreText = text => {
+        const normalized = normalize(text);
+        let score = 0, covered = 0;
+        for (const term of terms) {
+          const stem = stemOf(term);
+          const exact = normalized.includes(term);
+          const prefix = stem !== term && normalized.includes(stem);
+          if (exact || prefix) { covered++; score += exact ? 5 : 3; }
+          const hits = Math.min((normalized.match(new RegExp(stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g")) || []).length, 5);
+          score += hits;
+        }
+        return score + covered * covered * 3;
+      };
+      const scoredChunks = chunks.map(text => ({ text, score: scoreText(text) })).filter(x => x.score > 0).sort((a,b) => b.score-a.score).slice(0, 4);
+      const score = scoreText(title) * 2 + scoreText(meta) + scoreText(normalizedBody) * 0.2 + (scoredChunks[0]?.score || 0) * 2;
+      return { doc, score, excerpts: scoredChunks.map(x => x.text) };
+    }).filter(x => x.score > 0).sort((a,b) => b.score - a.score).slice(0, 6);
     let knowledge = data.knowledge || [];
     let ranked = rankDocs(knowledge);
     const topDocText = ranked[0] ? [ranked[0].doc.title, ranked[0].doc.category, ranked[0].doc.faction, ranked[0].doc.keywords, ranked[0].doc.body].join(" ").toLocaleLowerCase("uk") : "";
@@ -394,14 +407,9 @@ app.whenReady().then(() => {
     }
     // With no lexical match, let the model inspect a small fallback set instead of receiving an empty context.
     if (!ranked.length && knowledge.length) ranked = knowledge.slice(0, 5).map(doc => ({ doc, score: 0 }));
-    const excerptFor = doc => {
-      const body = String(doc.body || "");
-      if (body.length <= 3600) return body;
-      const lower = body.toLocaleLowerCase("uk");
-      const hits = terms.map(term => lower.indexOf(term)).filter(i => i >= 0);
-      if (!hits.length) return body.slice(0, 3600);
-      const start = Math.max(0, Math.min(...hits) - 900);
-      return (start ? "… " : "") + body.slice(start, start + 3600) + (start + 3600 < body.length ? " …" : "");
+    const excerptFor = item => {
+      if (item.excerpts?.length) return item.excerpts.join("\\n[… інший фрагмент …]\\n").slice(0, 5200);
+      return String(item.doc.body || "").slice(0, 1800);
     };
     const context = ranked.map((x,i) => "["+(i+1)+"] "+x.doc.title+" | "+x.doc.category+" | "+x.doc.faction+"\nДжерело: "+(x.doc.source || "Власний матеріал")+"\n"+excerptFor(x.doc)).join("\n\n");
     const prompt = "Ти — екзаменаційний помічник з правил UKRAINE GTA. ТВОЄ ГОЛОВНЕ ЗАВДАННЯ — ВІДПОВІСТИ НА ПОСТАВЛЕНЕ ЗАПИТАННЯ, а не переказувати назви документів чи перелік джерел. Завжди відповідай українською, навіть якщо запитання розпізнане англійською або російською. Спочатку визнач, яке саме правило або ситуацію питають. Потім знайди у фрагментах конкретний пункт і сформулюй пряму відповідь. Починай з відповіді по суті, наприклад: «Так, це порушення…», «Ні, за цим пунктом…», «Гравець повинен…». Якщо в матеріалах є номер пункту, термін покарання, сума штрафу або умова — обов’язково вкажи їх точно. Не вигадуй відсутніх деталей. Не пиши опис документа на кшталт «Це витяг із загальних правил…», не пиши «Є матеріали-джерела», «Знайдено джерела» або просто список посилань замість відповіді. Посилання на джерела показуються інтерфейсом окремо. Якщо контекст містить лише назву документа і не містить потрібного правила, чесно скажи: «У завантажених матеріалах не знайшов конкретного пункту для цієї ситуації». Якщо матеріал містить часткову відповідь — дай цю частину та чітко зазнач, чого саме бракує. Не відповідай загальними знаннями замість правил форуму. Відповідь 1–5 коротких речень, за потреби додай маркований список. Якщо повідомлення не є запитанням і не просить пояснення, поверни рівно __NOT_A_QUESTION__.\\n\\nЗАПИТАННЯ ГРАВЦЯ:\\n"+q+"\\n\\nФРАГМЕНТИ ПРАВИЛ ІЗ БАЗИ ЗНАНЬ (використовуй їх як докази, не переказуй їх замість відповіді):\\n"+(context || "У базі поки немає відповідних матеріалів.");
