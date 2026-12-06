@@ -6,6 +6,9 @@ async function init() {
   window.rp.onWhisperStatus(message => { const el = $("whisperStatus"); if (el) el.textContent = message; });
   db = await window.rp.getData();
   db.settings ||= {}; db.knowledge ||= [];
+  $("aiProvider").value = db.settings.aiProvider || "ollama";
+  $("geminiModel").value = db.settings.geminiModel || "gemini-3.1-flash-lite";
+  $("apiKey").placeholder = db.settings.hasApiKey ? "Ключ уже збережено захищено у Windows — залиш порожнім, щоб не змінювати" : "Встав ключ Google AI Studio";
   $("ollamaUrl").value = db.settings.ollamaUrl || "http://127.0.0.1:11434";
   $("ollamaModel").value = db.settings.ollamaModel || "qwen2.5:3b";
   $("whisperUrl").value = db.settings.whisperUrl || "http://127.0.0.1:8178/inference";
@@ -43,10 +46,22 @@ $("checkOllama").onclick = async () => {
     $("checkOllama").textContent = "Перевірити Ollama";
   }
 };
+$("checkGemini").onclick = async () => {
+  const settings = { apiKey: $("apiKey").value.trim(), geminiModel: $("geminiModel").value.trim() || "gemini-3.1-flash-lite" };
+  $("checkGemini").disabled = true; $("checkGemini").textContent = "Перевірка…";
+  $("settingsStatus").textContent = "Надсилаю короткий тестовий запит до Google Gemini…";
+  try {
+    const result = await window.rp.checkGemini(settings);
+    $("settingsStatus").textContent = "Gemini підключено! " + result.model + " відповідає: " + result.answer;
+  } catch (error) { $("settingsStatus").textContent = "Помилка Gemini: " + error.message; }
+  finally { $("checkGemini").disabled = false; $("checkGemini").textContent = "Перевірити Gemini"; }
+};
 $("saveSettings").onclick = async () => {
-  const settings = { ollamaUrl: $("ollamaUrl").value.trim() || "http://127.0.0.1:11434", ollamaModel: $("ollamaModel").value.trim() || "qwen2.5:3b", whisperUrl: $("whisperUrl").value.trim() || "http://127.0.0.1:8178/inference" };
-  await window.rp.saveSettings(settings); db.settings = { ...db.settings, ...settings };
-  $("settingsStatus").textContent = "Збережено. Локальний режим без OpenAI API та оплати за запити.";
+  const settings = { aiProvider: $("aiProvider").value, geminiModel: $("geminiModel").value.trim() || "gemini-3.1-flash-lite", ollamaUrl: $("ollamaUrl").value.trim() || "http://127.0.0.1:11434", ollamaModel: $("ollamaModel").value.trim() || "qwen2.5:3b", whisperUrl: $("whisperUrl").value.trim() || "http://127.0.0.1:8178/inference" };
+  const newKey = $("apiKey").value.trim(); if (newKey) settings.apiKey = newKey;
+  await window.rp.saveSettings(settings); db.settings = { ...db.settings, ...settings, hasApiKey: Boolean(newKey) || db.settings.hasApiKey };
+  $("apiKey").value = ""; $("apiKey").placeholder = db.settings.hasApiKey ? "Ключ уже збережено захищено у Windows — залиш порожнім, щоб не змінювати" : "Встав ключ Google AI Studio";
+  $("settingsStatus").textContent = "Налаштування збережено. Ключ (якщо доданий) зашифровано у Windows.";
 };
 $("saveDoc").onclick = async () => {
   const entry = { title: $("docTitle").value.trim(), category: $("docCategory").value, faction: $("docFaction").value, source: $("docSource").value.trim(), keywords: $("docKeywords").value.trim(), body: $("docBody").value.trim() };
