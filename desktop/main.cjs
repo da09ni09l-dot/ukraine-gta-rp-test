@@ -160,35 +160,87 @@ app.whenReady().then(() => {
     await writeData(data);
     return { ok: true };
   });
-  ipcMain.handle("knowledge:import-url", async (_e, url) => {
-    const parsed = new URL(url);
-    if (!["http:", "https:"].includes(parsed.protocol)) throw new Error("Дозволені лише HTTP/HTTPS-посилання.");
-    const response = await fetch(parsed.href, { headers: { "User-Agent": "Mozilla/5.0 (compatible; UkraineGTA-RP-Assistant/0.1)" }, signal: AbortSignal.timeout(15000) });
-    if (!response.ok) throw new Error("Форум повернув HTTP " + response.status + ". Можливо, потрібен вхід або сторінка захищена.");
-    const html = await response.text();
+  ipcMain.handle("knowledge:import-url", async (_e, inputUrl) => {
+    const parsed = new URL(String(inputUrl || ""));
+    if (!["http:", "https:"].includes(parsed.protocol) || parsed.hostname !== "forum.ukraine-gta.com.ua") {
+      throw new Error("Для автоматичного імпорту використовуй публічне посилання з forum.ukraine-gta.com.ua.");
+    }
+    const headers = { "User-Agent": "Mozilla/5.0 (compatible; UkraineGTA-RP-Assistant/0.3.3)", "Accept-Language": "uk-UA,uk;q=0.9,en;q=0.8" };
     const decodeEntities = value => String(value)
       .replace(/&nbsp;|&#160;|&#xA0;/gi, " ").replace(/&amp;/gi, "&")
       .replace(/&quot;|&#34;/gi, '"').replace(/&apos;|&#39;/gi, "'")
       .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
       .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
       .replace(/&#x([\da-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
-    const title = decodeEntities((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || parsed.pathname).replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
-    // Prefer actual post/article bodies over menus and page chrome.
-    const patterns = [
-      /<article\b[^>]*>([\s\S]*?)<\/article>/gi,
-      /<(?:div|section)\b[^>]*(?:class|id)=["'][^"']*(?:postbody|post-content|message-content|bbWrapper|entry-content|ipsType_richText|cPost_content|topic-body|post_body|content-inner)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|section)>/gi
-    ];
-    const candidates = [];
-    for (const pattern of patterns) for (const match of html.matchAll(pattern)) if (match[1]?.length > 250) candidates.push(match[1]);
-    const sourceHtml = candidates.length ? candidates.sort((x,y) => y.length-x.length).slice(0, 12).join(" ") : html;
-    const text = decodeEntities(sourceHtml
+    const cleanText = html => decodeEntities(String(html)
       .replace(/<!--[\s\S]*?-->/g, " ")
-      .replace(/<(script|style|svg|noscript|iframe|nav|header|footer|aside|form)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
-      .replace(/<(br|\/p|\/div|\/li|\/article|\/h[1-6])\b[^>]*>/gi, "\n")
-      .replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
-    if (text.length < 100) throw new Error("Не вдалося витягнути текст теми. Можливо, форум вимагає авторизацію або блокує завантаження. Спробуй публічне посилання або встав текст теми вручну.");
+      .replace(/<(script|style|svg|noscript|iframe|nav|header|footer|aside|form|button|select|textarea)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<(br|\/p|\/div|\/li|\/article|\/h[1-6]|\/blockquote)\b[^>]*>/gi, "\n")
+      .replace(/<[^>]+>/g, " ")).replace(/[\t\r ]+/g, " ").replace(/\n\s+/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    const pageInfo = html => {
+      const title = cleanText(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "Тема форуму");
+      const blocks = [...html.matchAll(/<article\b[^>]*>([\s\S]*?)<\/article>/gi)].map(m => m[1]);
+      let text = blocks.map(cleanText).filter(x => x.length > 100).join("\n\n");
+      if (text.length < 100) {
+        const candidates = [];
+        const patterns = [
+          /<(?:div|section)\b[^>]*(?:class|id)=["'][^"']*(?:message-body|message-content|bbWrapper|postbody|post-content|entry-content|ipsType_richText|cPost_content|topic-body|post_body)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|section)>/gi
+        ];
+        for (const pattern of patterns) for (const m of html.matchAll(pattern)) if (m[1]?.length > 200) candidates.push(cleanText(m[1]));
+        text = candidates.sort((a,b)=>b.length-a.length).slice(0,20).join("\n\n");
+      }
+      return { title, text: text.slice(0, 45000) };
+    };
+    const getLinks = (html, base) => {
+      const found = [];
+      for (const m of html.matchAll(/<a\b[^>]*href=["']([^"'#]+)["'][^>]*>/gi)) {
+        try {
+          const u = new URL(decodeEntities(m[1]), base);
+          if (u.hostname === parsed.hostname && u.pathname.includes("/threads/")) found.push(u.href);
+        } catch {}
+      }
+      return [...new Set(found)];
+    };
+    const fetchPage = async url => {
+      const response = await fetch(url, { headers, signal: AbortSignal.timeout(20000), redirect: "follow" });
+      if (!response.ok) throw new Error("Форум повернув HTTP " + response.status + " для " + url);
+      return response.text();
+    };
+    const initialHtml = await fetchPage(parsed.href);
+    const isThread = parsed.pathname.includes("/threads/");
+    const initialLinks = getLinks(initialHtml, parsed.href);
+    let urls;
+    if (isThread) {
+      const basePath = parsed.pathname.replace(/\/page-\d+\/?$/i, "").replace(/\/$/, "");
+      const sameThread = initialLinks.filter(link => {
+        try { return new URL(link).pathname.replace(/\/page-\d+\/?$/i, "").replace(/\/$/, "") === basePath; } catch { return false; }
+      });
+      urls = [parsed.href, ...sameThread].slice(0, 12);
+    } else {
+      urls = initialLinks.filter(link => !/\/page-\d+\/?$/i.test(new URL(link).pathname)).slice(0, 8);
+      if (!urls.length) throw new Error("На цій сторінці не знайдено посилань на теми. Встав пряме посилання на тему форуму.");
+    }
+    const pages = [];
+    const failures = [];
+    for (const url of urls) {
+      try {
+        const html = url === parsed.href ? initialHtml : await fetchPage(url);
+        const info = pageInfo(html);
+        if (info.text.length > 100) pages.push({ url, title: info.title, text: info.text });
+      } catch (error) { failures.push(error.message); }
+    }
+    if (!pages.length) {
+      if (/\/threads\//.test(parsed.pathname)) throw new Error("Не вдалося прочитати дописи теми. Можливо, потрібен вхід на форум або сайт тимчасово блокує завантаження.");
+      throw new Error("Не вдалося завантажити вміст тем. Скопіюй текст теми вручну.");
+    }
+    const title = pages[0].title.replace(/\s*[|·-]\s*UKRAINE GTA.*$/i, "").trim() || "Матеріали форуму";
+    const body = pages.map((p,i) => "ТЕМА: " + p.title + "\nДЖЕРЕЛО: " + p.url + "\n" + p.text).join("\n\n--- НАСТУПНА СТОРІНКА / ТЕМА ---\n\n").slice(0, 180000);
     const data = await readData();
-    const item = { id: crypto.randomUUID(), title, category: "Матеріал форуму", faction: "Усі фракції", source: parsed.href, body: text.slice(0, 50000), keywords: "", createdAt: new Date().toISOString() };
+    const item = {
+      id: crypto.randomUUID(), title, category: "Матеріали форуму", faction: "Усі фракції",
+      source: parsed.href, body, keywords: "форум правила статут " + pages.map(p=>p.title).join(" "),
+      pagesImported: pages.length, createdAt: new Date().toISOString()
+    };
     data.knowledge.unshift(item);
     await writeData(data);
     return item;
