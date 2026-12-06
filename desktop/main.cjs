@@ -15,7 +15,7 @@ let whisperProcess = null;
 let whisperSetupPromise = null;
 const WHISPER_BUILD_URL = "https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-x64.zip";
 const WHISPER_BUILD_SHA256 = "6ba69e3482d7826214f90a6a9c84ca07782aec1e1d0c6a7c30c994fd5d816ccb";
-const WHISPER_MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin";
+const WHISPER_MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin";
 const whisperDir = () => path.join(dataDir(), "whisper");
 function whisperStatus(message) { win?.webContents.send("whisper:status", message); }
 async function downloadFile(url, destination, label) {
@@ -57,7 +57,7 @@ async function ensureWhisper() {
   whisperSetupPromise = (async () => {
     const root = whisperDir();
     const modelDir = path.join(root, "models");
-    const modelPath = path.join(modelDir, "ggml-base.bin");
+    const modelPath = path.join(modelDir, "ggml-tiny.bin");
     await fs.mkdir(modelDir, { recursive: true });
     whisperStatus("Перевіряю локальний Whisper…");
     if (whisperProcess && whisperProcess.exitCode === null) return { ok: true, running: true };
@@ -78,14 +78,14 @@ async function ensureWhisper() {
     }
     let modelStat;
     try { modelStat = await fs.stat(modelPath); } catch {}
-    if (!modelStat || modelStat.size < 100 * 1024 * 1024) {
+    if (!modelStat || modelStat.size < 30 * 1024 * 1024) {
       whisperStatus("Завантажую українську мовну модель Whisper (приблизно 148 МБ)…");
       await downloadFile(WHISPER_MODEL_URL, modelPath, "Модель голосу");
       modelStat = await fs.stat(modelPath);
       if (modelStat.size < 100 * 1024 * 1024) throw new Error("Файл моделі Whisper завантажився неповністю. Спробуй ще раз.");
     }
     whisperStatus("Запускаю локальний Whisper…");
-    whisperProcess = spawn(serverPath, ["--host", "127.0.0.1", "--port", "8178", "-m", modelPath, "-t", String(Math.max(2, Math.min(6, os.cpus().length - 1)))], { cwd: path.dirname(serverPath), windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+    whisperProcess = spawn(serverPath, ["--host", "127.0.0.1", "--port", "8178", "-m", modelPath, "-t", String(Math.max(2, Math.min(4, os.cpus().length - 1)))], { cwd: path.dirname(serverPath), windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
     whisperProcess.on("error", error => whisperStatus("Не вдалося запустити Whisper: " + error.message));
     whisperProcess.on("exit", code => { if (code !== null && app.isReady()) whisperStatus(`Whisper зупинився (код ${code}). Натисни «Налаштувати Whisper» для повторного запуску.`); whisperProcess = null; });
     await waitForWhisper(whisperProcess);
