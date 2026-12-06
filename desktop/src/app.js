@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
 let db = { settings: {}, knowledge: [] };
-let mediaStream = null, recorder = null, isCapturing = false, busy = false, lastAnswer = "";
+let mediaStream = null, recorder = null, isCapturing = false, processingQueue = false, audioQueue = [], lastAnswer = "";
 const historyItems = [];
 async function init() {
   db = await window.rp.getData();
@@ -51,24 +51,43 @@ async function startCapture() {
     mediaStream = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: true });
     mediaStream.getVideoTracks().forEach(t => t.stop());
     if (!mediaStream.getAudioTracks().length) throw new Error("Windows не передав системний аудіопотік. Перевір підтримку loopback та пристрій виводу.");
-    recorder = new MediaRecorder(mediaStream, { mimeType: MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "audio/webm" });
-    recorder.ondataavailable = async event => { if (event.data.size > 12000) await processAudioChunk(event.data); };
-    recorder.onerror = () => setCaptureStatus("Помилка запису аудіо");
-    recorder.start(6500); isCapturing = true;
+    isCapturing = true;
     $("startBtn").disabled = true; $("stopBtn").disabled = false; $("audioBadge").textContent = "● Системне аудіо активне"; $("audioBadge").classList.remove("muted"); setCaptureStatus("Слухаю системний звук Discord…");
+    recordNextSegment();
   } catch (e) { stopCapture(); alert(e.message || "Не вдалося запустити захоплення аудіо."); }
 }
 function stopCapture() {
   isCapturing = false;
+  audioQueue = [];
   if (recorder && recorder.state !== "inactive") recorder.stop();
   if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
   recorder = null; mediaStream = null;
   $("startBtn").disabled = false; $("stopBtn").disabled = true; $("audioBadge").textContent = "Аудіо вимкнено"; $("audioBadge").classList.add("muted"); setCaptureStatus("Прослуховування зупинено");
 }
 function setCaptureStatus(s) { $("captureStatus").textContent = s; }
+function recordNextSegment() {
+  if (!isCapturing || !mediaStream) return;
+  const chunks = [];
+  const type = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "audio/webm";
+  recorder = new MediaRecorder(mediaStream, { mimeType: type });
+  recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+  recorder.onerror = () => setCaptureStatus("Помилка запису аудіо");
+  recorder.onstop = () => {
+    const blob = new Blob(chunks, { type });
+    if (blob.size > 12000 && isCapturing) { audioQueue.push(blob); drainAudioQueue(); }
+    if (isCapturing) setTimeout(recordNextSegment, 120);
+  };
+  recorder.start();
+  setTimeout(() => { if (recorder && recorder.state === "recording") recorder.stop(); }, 8000);
+}
+async function drainAudioQueue() {
+  if (processingQueue) return;
+  processingQueue = true;
+  try { while (audioQueue.length && isCapturing) await processAudioChunk(audioQueue.shift()); }
+  finally { processingQueue = false; }
+}
 async function processAudioChunk(blob) {
-  if (busy || !isCapturing) return;
-  busy = true;
+  if (!isCapturing) return;
   try {
     const base64 = await blobToBase64(blob);
     const result = await window.rp.transcribe({ base64, mimeType: blob.type || "audio/webm" });
@@ -82,7 +101,6 @@ async function processAudioChunk(blob) {
     $("sources").innerHTML = (response.sources || []).map(s => s.url ? `<a href="${escapeHtml(s.url)}" target="_blank">${escapeHtml(s.title)} — відкрити джерело</a>` : `<span>${escapeHtml(s.title)}</span>`).join("");
     $("copyAnswer").disabled = false; addHistory(text, response.answer); setCaptureStatus("Готовий до наступного запитання");
   } catch (e) { setCaptureStatus("Помилка: " + e.message); }
-  finally { busy = false; }
 }
 function blobToBase64(blob) { return new Promise((resolve,reject) => { const reader = new FileReader(); reader.onloadend = () => resolve(String(reader.result).split(",")[1]); reader.onerror = reject; reader.readAsDataURL(blob); }); }
 $("copyAnswer").onclick = async () => { if (lastAnswer) await navigator.clipboard.writeText(lastAnswer); };
