@@ -137,7 +137,7 @@ app.whenReady().then(() => {
   });
   ipcMain.handle("data:get", async () => {
     const data = await readData();
-    return { settings: { ollamaUrl: data.settings.ollamaUrl || "http://127.0.0.1:11434", ollamaModel: data.settings.ollamaModel || "qwen2.5:3b", whisperUrl: data.settings.whisperUrl || "http://127.0.0.1:8178/inference" }, knowledge: data.knowledge };
+    return { settings: { aiProvider: data.settings.aiProvider || "ollama", geminiModel: data.settings.geminiModel || "gemini-3.1-flash-lite", hasApiKey: Boolean(data.settings.apiKey), ollamaUrl: data.settings.ollamaUrl || "http://127.0.0.1:11434", ollamaModel: data.settings.ollamaModel || "qwen2.5:3b", whisperUrl: data.settings.whisperUrl || "http://127.0.0.1:8178/inference" }, knowledge: data.knowledge };
   });
   ipcMain.handle("settings:save", async (_e, settings) => {
     const data = await readData();
@@ -217,6 +217,20 @@ app.whenReady().then(() => {
     if (!response.ok) throw new Error(result.error || "Помилка тестового запиту до Ollama.");
     return { ok: true, model, answer: result.message?.content || "Модель відповіла." };
   });
+  ipcMain.handle("gemini:check", async (_e, settings = {}) => {
+    const data = await readData();
+    const apiKey = String(settings.apiKey || data.settings.apiKey || "").trim();
+    const model = String(settings.geminiModel || data.settings.geminiModel || "gemini-3.1-flash-lite").trim();
+    if (!apiKey) throw new Error("Встав API-ключ Google AI Studio та збережи налаштування.");
+    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
+      method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Відповідай одним словом: готово" }] }], generationConfig: { temperature: 0.1, maxOutputTokens: 24 } }),
+      signal: AbortSignal.timeout(30000)
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error?.message || "Google Gemini повернула HTTP " + response.status + ".");
+    return { ok: true, model, answer: result.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("").trim() || "Модель відповіла." };
+  });
   ipcMain.handle("ai:transcribe", async (_e, payload) => {
     const data = await readData();
     const endpoint = data.settings.whisperUrl || "http://127.0.0.1:8178/inference";
@@ -263,14 +277,34 @@ app.whenReady().then(() => {
     };
     const context = ranked.map((x,i) => "["+(i+1)+"] "+x.doc.title+" | "+x.doc.category+" | "+x.doc.faction+"\nДжерело: "+(x.doc.source || "Власний матеріал")+"\n"+excerptFor(x.doc)).join("\n\n");
     const prompt = "Ти — точний помічник з правил Ukraine GTA MTA. Відповідай українською, розумій українську, російську та суржик. СПОЧАТКУ шукай відповідь у наданих матеріалах форуму. Уважно зіставляй запитання з формулюваннями правил, включно з близькими словами та скороченнями. Якщо матеріали містять відповідь — дай конкретне правило, умови та покарання лише в тому обсязі, який прямо підтверджений текстом. Не домислюй і не змішуй різні правила. Якщо уривки не дають однозначної відповіді, скажи «У базі немає підтвердженої відповіді». Не відповідай загальними знаннями замість форуму. Відповідь коротка, але змістовна. Якщо це не запитання і не прохання пояснити інформацію, поверни рівно __NOT_A_QUESTION__.\n\nРЕЛЕВАНТНІ МАТЕРІАЛИ ФОРУМУ:\n"+(context || "У базі поки немає відповідних матеріалів.");
-    const base = (data.settings.ollamaUrl || "http://127.0.0.1:11434").replace(/\/$/, "");
-    let res;
-    try {
-      res = await fetch(base + "/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: data.settings.ollamaModel || "qwen2.5:3b", stream: false, messages: [{ role: "system", content: prompt }, { role: "user", content: "Запитання з голосу: "+q+"\nНадай коротку відповідь." }] }), signal: AbortSignal.timeout(180000) });
-    } catch { throw new Error("Не вдалося під'єднатися до Ollama. Встанови Ollama, запусти її та завантаж модель qwen2.5:3b."); }
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(json.error || "Помилка локальної AI-моделі. Перевір, чи завантажена модель.");
-    return { answer: json.message?.content || "Локальна модель не повернула відповідь.", sources: ranked.map(x => ({ title: x.doc.title, url: x.doc.source || "" })) };
+    const provider = data.settings.aiProvider || "ollama";
+    let answer = "";
+    if (provider === "gemini") {
+      const apiKey = String(data.settings.apiKey || "").trim();
+      if (!apiKey) throw new Error("Обрано Gemini, але API-ключ не збережений. Відкрий Налаштування та додай ключ Google AI Studio.");
+      const model = data.settings.geminiModel || "gemini-3.1-flash-lite";
+      let response;
+      try {
+        response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
+          method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify({ systemInstruction: { parts: [{ text: prompt }] }, contents: [{ role: "user", parts: [{ text: "Запитання з голосу: " + q + "\\nНадай коротку відповідь." }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 350 } }),
+          signal: AbortSignal.timeout(45000)
+        });
+      } catch { throw new Error("Не вдалося з’єднатися з Google Gemini. Перевір інтернет-з’єднання."); }
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error?.message || "Google Gemini повернула HTTP " + response.status + ". Перевір ключ, модель і ліміти API.");
+      answer = result.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("").trim() || "Gemini не повернула текст відповіді.";
+    } else {
+      const base = (data.settings.ollamaUrl || "http://127.0.0.1:11434").replace(/\/$/, "");
+      let res;
+      try {
+        res = await fetch(base + "/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: data.settings.ollamaModel || "qwen2.5:3b", stream: false, messages: [{ role: "system", content: prompt }, { role: "user", content: "Запитання з голосу: "+q+"\\nНадай коротку відповідь." }] }), signal: AbortSignal.timeout(180000) });
+      } catch { throw new Error("Не вдалося під’єднатися до Ollama. Встанови Ollama, запусти її та завантаж модель qwen2.5:3b."); }
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Помилка локальної AI-моделі. Перевір, чи завантажена модель.");
+      answer = json.message?.content || "Локальна модель не повернула відповідь.";
+    }
+    return { answer, sources: ranked.map(x => ({ title: x.doc.title, url: x.doc.source || "" })) };
   });
   ipcMain.handle("window:always-on-top", (_e, value) => { win?.setAlwaysOnTop(Boolean(value)); return true; });
   ipcMain.handle("app:version", () => app.getVersion());
