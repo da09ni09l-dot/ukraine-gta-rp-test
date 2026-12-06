@@ -43,5 +43,8 @@
       "createStartMenuShortcut": true,
       "shortcutName": "Ukraine GTA RP Assistant"
     }
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.16"
   }
 }
