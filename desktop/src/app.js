@@ -104,7 +104,7 @@ function recordNextSegment() {
     if (isCapturing) setTimeout(recordNextSegment, 120);
   };
   recorder.start();
-  setTimeout(() => { if (recorder && recorder.state === "recording") recorder.stop(); }, 8000);
+  setTimeout(() => { if (recorder && recorder.state === "recording") recorder.stop(); }, 4500);
 }
 async function drainAudioQueue() {
   if (processingQueue) return;
