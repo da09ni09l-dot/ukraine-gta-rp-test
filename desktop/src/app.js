@@ -64,10 +64,10 @@ $("saveSettings").onclick = async () => {
   $("settingsStatus").textContent = "Налаштування збережено. Ключ (якщо доданий) зашифровано у Windows.";
 };
 $("saveDoc").onclick = async () => {
-  const entry = { title: $("docTitle").value.trim(), category: $("docCategory").value, faction: $("docFaction").value, source: $("docSource").value.trim(), keywords: $("docKeywords").value.trim(), body: $("docBody").value.trim() };
+  const entry = { title: $("docTitle").value.trim(), category: $("docCategory").value, faction: $("docFaction").value, source: "", keywords: $("docKeywords").value.trim(), body: $("docBody").value.trim() };
   if (!entry.title || !entry.body) return alert("Заповни назву та текст матеріалу.");
-  await window.rp.addKnowledge(entry); db.knowledge.unshift(entry);
-  ["docTitle","docSource","docKeywords","docBody"].forEach(id => $(id).value = "");
+  const saved = await window.rp.addKnowledge(entry); db.knowledge.unshift(saved);
+  ["docTitle","docKeywords","docBody"].forEach(id => $(id).value = "");
   renderDocs(); alert("Матеріал збережено.");
 };
 $("importUrl").onclick = async () => {
