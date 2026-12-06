@@ -5,9 +5,9 @@ const historyItems = [];
 async function init() {
   db = await window.rp.getData();
   db.settings ||= {}; db.knowledge ||= [];
-  $("apiKey").value = ""; $("apiKey").placeholder = true ? "Ключ збережено захищено — введи новий лише для заміни" : "sk-...";
-  $("chatModel").value = db.settings.chatModel || "gpt-4o-mini";
-  $("sttModel").value = db.settings.transcriptionModel || "whisper-1";
+  $("ollamaUrl").value = db.settings.ollamaUrl || "http://127.0.0.1:11434";
+  $("ollamaModel").value = db.settings.ollamaModel || "qwen2.5:3b";
+  $("whisperUrl").value = db.settings.whisperUrl || "http://127.0.0.1:8178/inference";
   renderDocs(); renderHistory();
 }
 document.querySelectorAll("[data-tab]").forEach(btn => btn.addEventListener("click", () => {
