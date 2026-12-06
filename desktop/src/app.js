@@ -5,7 +5,7 @@ const historyItems = [];
 async function init() {
   db = await window.rp.getData();
   db.settings ||= {}; db.knowledge ||= [];
-  $("apiKey").value = ""; $("apiKey").placeholder = db.settings.hasApiKey ? "Ключ збережено захищено — введи новий лише для заміни" : "sk-...";
+  $("apiKey").value = ""; $("apiKey").placeholder = true ? "Ключ збережено захищено — введи новий лише для заміни" : "sk-...";
   $("chatModel").value = db.settings.chatModel || "gpt-4o-mini";
   $("sttModel").value = db.settings.transcriptionModel || "whisper-1";
   renderDocs(); renderHistory();
