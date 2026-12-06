@@ -95,7 +95,7 @@ app.whenReady().then(() => {
     const bytes = Buffer.from(payload.base64, "base64");
     const form = new FormData();
     form.append("model", data.settings.transcriptionModel || "whisper-1");
-    form.append("file", new Blob([bytes], { type: payload.mimeType || "audio/webm" }), "discord-audio.webm");
+    form.append("file", new Blob([bytes], { type: payload.mimeType || "audio/webm" }), "system-audio.webm");
     const res = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST", headers: { Authorization: "Bearer " + data.settings.apiKey }, body: form });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error?.message || "Помилка розпізнавання аудіо.");
@@ -113,7 +113,7 @@ app.whenReady().then(() => {
       return { doc, score };
     }).filter(x => x.score > 0).sort((a,b) => b.score - a.score).slice(0, 7);
     const context = ranked.map((x,i) => "["+(i+1)+"] "+x.doc.title+" | "+x.doc.category+" | "+x.doc.faction+"\nДжерело: "+(x.doc.source || "Власний матеріал")+"\n"+x.doc.body.slice(0,7000)).join("\n\n");
-    const prompt = "Ти — точний помічник для RP-сервера Ukraine GTA MTA. Відповідай українською, розумій українську, російську та суржик, пояснюй RP-скорочення лише коли контекст це підтверджує. Відповідай стисло, придатно для усної відповіді на Discord-обзвоні. Якщо фрагмент не є запитанням або проханням пояснити інформацію, поверни рівно __NOT_A_QUESTION__. Використовуй ТІЛЬКИ надані матеріали. Не вигадуй пункти, номери правил або покарання. Якщо матеріали не підтверджують відповідь, прямо напиши «У базі немає підтвердженої відповіді». Додай джерела з URL, якщо вони є. Відокремлюй точну норму від пояснення.\n\nМАТЕРІАЛИ:\n"+(context || "Поки немає матеріалів у базі.");
+    const prompt = "Ти — голосовий помічник, який слухає системний звук з усіх програм Windows, а не лише Discord. Відповідай українською, розумій українську, російську та суржик. Визначай запитання незалежно від того, у якій програмі його поставили. На запитання про правила Ukraine GTA MTA насамперед спирайся на надані матеріали; не вигадуй пункти, номери правил або покарання, а якщо підтвердження немає — прямо скажи «У базі немає підтвердженої відповіді». На інші загальні запитання відповідай корисно на основі загальних знань і позначай, якщо відповідь може потребувати перевірки. Відповідай стисло, придатно для усного озвучення. Якщо фрагмент не є запитанням або проханням пояснити інформацію, поверни рівно __NOT_A_QUESTION__. Додавай джерела з URL, якщо вони є. Відокремлюй точну норму від пояснення.\n\nМАТЕРІАЛИ:\n"+(context || "Поки немає матеріалів у базі.");
     const res = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + data.settings.apiKey },
