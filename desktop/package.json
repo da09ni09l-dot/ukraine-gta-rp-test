@@ -1,0 +1,46 @@
+{
+  "name": "ukraine-gta-rp-assistant",
+  "version": "0.1.0",
+  "description": "Windows desktop RP assistant for Ukraine GTA",
+  "main": "main.cjs",
+  "author": "Ukraine GTA RP Assistant",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "ua.ukrainegta.rpassistant",
+    "productName": "Ukraine GTA RP Assistant",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "UkraineGTA_RP_Assistant_Setup_${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Ukraine GTA RP Assistant"
+    }
+  }
+}
